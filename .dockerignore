@@ -1,0 +1,55 @@
+# Python
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Entornos virtuales
+env/
+venv/
+ENV/
+.env
+.venv
+
+# Archivos de desarrollo
+.git
+.gitignore
+.vscode/
+.idea/
+*.log
+
+# Archivos de base de datos
+*.sqlite3
+*.db
+
+# Archivos temporales
+*.swp
+*.swo
+*~
+*.bak*
+
+# Archivos del sistema operativo
+.DS_Store
+Thumbs.db
+
+# Archivos de dependencias locales
+*.egg-info/
+dist/
+build/
+
+# Archivos de configuración local
+*.local
+
+# Archivos de respaldo
+*.bak
+
+# Archivos de Jupyter Notebook
+*.ipynb_checkpoints
+
+# Archivos de caché
+.cache/
+
+# Archivos de entorno local
+.env.local
+.env.*.local

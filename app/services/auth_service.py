@@ -194,63 +194,69 @@ class AuthService:
             # Buscar usuario por email usando UserService
             user = await UserService.get_user_by_email(login_data.email)
             
-            # Verificar si el usuario existe
-            if not user:
+            # Verificar si el usuario existe y tiene contraseña
+            if not user or 'password' not in user:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Credenciales inválidas",
-                    headers={"WWW-Authenticate": "Bearer"},
+                    headers={"WWW-Authenticate": "Bearer"}
                 )
             
-            # Verificar contraseña
-            if not self.verify_password(login_data.password, user.get("hashed_password")):
+            # Verificar la contraseña
+            if not self.verify_password(login_data.password, user['password']):
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Credenciales inválidas",
-                    headers={"WWW-Authenticate": "Bearer"},
+                    headers={"WWW-Authenticate": "Bearer"}
                 )
-            
+                
             # Verificar si el usuario está activo
-            if not user.get("is_active", True):
+            if not user.get('is_active', True):
                 raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
+                    status_code=status.HTTP_403_FORBIDDEN,
                     detail="Usuario inactivo"
                 )
             
             # Obtener el ID del usuario (manejar tanto _id como id)
             user_id = str(user.get("_id", "")) if "_id" in user else str(user.get("id", ""))
+            
             if not user_id:
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="Error al procesar el usuario"
                 )
             
-            # Generar token JWT con el ID y rol del usuario
+            # Obtener nombre de usuario o generarlo del email
+            username = user.get("username", user.get("email", "").split("@")[0])
+            
+            # Generar token JWT con los datos del usuario
             token_data = {
                 "sub": user_id,
+                "email": user.get("email", ""),
                 "role": user.get("role", "user"),
-                "email": user.get("email", "")
+                "username": username
             }
+            
             token = self.create_access_token(token_data)
             
             # Guardar el token en la BD (para manejar TTL)
             await self._save_token(user_id, token)
             
-            # Preparar la respuesta del usuario según el esquema UserOut
-            user_response = {
+            # Formatear el usuario para la respuesta
+            formatted_user = {
                 "id": user_id,
                 "email": user.get("email", ""),
-                "username": user.get("username", user.get("email", "").split("@")[0]),
+                "username": username,
                 "role": user.get("role", "user"),
                 "is_active": user.get("is_active", True),
-                "created_at": user.get("created_at", datetime.now(timezone.utc))
+                "created_at": user.get("created_at", datetime.now(timezone.utc).isoformat())
             }
             
             # Validar contra el esquema UserOut
             from app.schemas.user import UserOut
-            user_out = UserOut.model_validate(user_response)
+            user_out = UserOut.model_validate(formatted_user)
             
-            return user_out, token
+            return user_out.dict(), token
             
         except HTTPException:
             # Re-lanzar las excepciones HTTP que ya manejamos
@@ -261,7 +267,7 @@ class AuthService:
             print(f"Error en login_user: {str(e)}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Error en el servidor: {str(e)}"
+                detail="Error al iniciar sesión"
             )
 
     # --- OPERACIONES DE USUARIO ---

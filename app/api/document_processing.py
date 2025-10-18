@@ -1,8 +1,5 @@
-from fastapi import APIRouter, UploadFile, File, HTTPException, status, Request
+from fastapi import APIRouter, UploadFile, File, HTTPException, status
 from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.exceptions import RequestValidationError
-from fastapi.encoders import jsonable_encoder
-from starlette.exceptions import HTTPException as StarletteHTTPException
 import cv2
 import numpy as np
 import io
@@ -28,12 +25,7 @@ router = APIRouter(
 
 # Configuración de Tesseract
 try:
-    # En Linux (Railway), Tesseract está en el PATH por defecto
-    # En Windows, intenta usar la ruta local
-    if os.name == 'nt':  # Windows
-        pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-    # En Linux (Railway), no es necesario configurar la ruta
-    logger.info("Tesseract configurado correctamente")
+    pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 except Exception as e:
     logger.error(f"Error al configurar Tesseract: {e}")
     pytesseract = None
@@ -386,95 +378,74 @@ async def analyze_document(
 
 @router.post("/procesar_archivo/")
 async def procesar_archivo(file: UploadFile = File(...)):
-    try:
-        if not file:
-            return {"error": "No se proporcionó ningún archivo", "status": "error"}
-            
-        content = await file.read()
-        if not content:
-            return {"error": "El archivo está vacío", "status": "error"}
-            
-        filename = file.filename.lower()
+    content = await file.read()
+    filename = file.filename.lower()
 
-        # Procesar PDF
-        if filename.endswith(".pdf"):
-            try:
-                temp_path = f"temp_{filename}"
-                with open(temp_path, "wb") as f:
-                    f.write(content)
+    # PDF
+    if filename.endswith(".pdf"):
+        temp_path = f"temp_{filename}"
+        with open(temp_path, "wb") as f:
+            f.write(content)
 
-                doc_pdf = fitz.open(temp_path)
-                texto_extraido = ""
-                for pagina in doc_pdf:
-                    texto_extraido += pagina.get_text("text") + "\n"
-                doc_pdf.close()
+        doc_pdf = fitz.open(temp_path)
+        texto_extraido = ""
+        for pagina in doc_pdf:
+            texto_extraido += pagina.get_text("text") + "\n"
+        doc_pdf.close()
 
-                # Procesar con spaCy
-                doc = nlp_es(texto_extraido)
-                entidades = [{"texto": ent.text, "tipo": ent.label_} for ent in doc.ents]
+        # Procesar con spaCy
+        doc = nlp_es(texto_extraido)
+        entidades = [{"texto": ent.text, "tipo": ent.label_} for ent in doc.ents]
 
-                os.remove(temp_path)
+        import os
+        os.remove(temp_path)
 
-                return {
-                    "tipo_archivo": "PDF",
-                    "texto_extraido": texto_extraido,
-                    "entidades": entidades,
-                    "status": "success"
-                }
+        return JSONResponse(content={
+            "tipo_archivo": "PDF digital",
+            "nombre_archivo": file.filename,
+            "texto_extraido": texto_extraido.strip() or "No se detectó texto",
+            "longitud_texto": len(texto_extraido),
+            "entidades": entidades
+        })
 
-            except Exception as e:
-                logger.error(f"Error al procesar PDF: {str(e)}")
-                return {"error": "Error al procesar el archivo PDF", "status": "error"}
+    # imagen
+    if filename.endswith((".png", ".jpg", ".jpeg", ".bmp", ".tiff")):
+        np_array = np.frombuffer(content, np.uint8)
+        img = cv2.imdecode(np_array, cv2.IMREAD_COLOR)
 
-        # Procesar imagen
-        elif filename.endswith((".png", ".jpg", ".jpeg", ".bmp", ".tiff")):
-            try:
-                np_array = np.frombuffer(content, np.uint8)
-                img = cv2.imdecode(np_array, cv2.IMREAD_COLOR)
-                
-                if img is None:
-                    return {"error": "No se pudo decodificar la imagen", "status": "error"}
-                
-                # Procesamiento de la imagen
-                gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-                alpha = 1.2
-                beta = -15
-                gray_contraste = cv2.convertScaleAbs(gray, alpha=alpha, beta=beta)
-                
-                # Aplicar filtro de nitidez
-                kernel = np.array([
-                    [0, -1, 0],
-                    [-1, 5, -1],
-                    [0, -1, 0]
-                ])
-                
-                imagen_nitida = cv2.filter2D(gray_contraste, -1, kernel)
-                
-                # Extraer texto con Tesseract
-                try:
-                    texto_extraido = pytesseract.image_to_string(imagen_nitida, lang='spa')
-                    
-                    # Procesar con spaCy
-                    doc = nlp_es(texto_extraido)
-                    entidades = [{"texto": ent.text, "tipo": ent.label_} for ent in doc.ents]
-                    
-                    return {
-                        "tipo_archivo": "Imagen",
-                        "texto_extraido": texto_extraido,
-                        "entidades": entidades,
-                        "status": "success"
-                    }
-                    
-                except Exception as e:
-                    logger.error(f"Error en OCR: {str(e)}")
-                    return {"error": "Error al procesar el texto en la imagen", "status": "error"}
-                
-            except Exception as e:
-                logger.error(f"Error al procesar imagen: {str(e)}")
-                return {"error": "Error al procesar la imagen", "status": "error"}
-        else:
-            return {"error": "Formato de archivo no soportado", "status": "error"}
-            
-    except Exception as e:
-        logger.error(f"Error inesperado: {str(e)}")
-        return {"error": "Error interno del servidor", "status": "error"}
+        # Escala de grises
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+
+        # Ajustar contraste y brillo
+        alpha = 1.2
+        beta = -15
+        gray_contraste = cv2.convertScaleAbs(gray, alpha=alpha, beta=beta)
+
+        # Nitidez
+        arraynitidez = np.array([
+            [0, -1, 0],
+            [-1, 5, -1],
+            [0, -1, 0]
+        ])
+        imagen_nitida = cv2.filter2D(gray_contraste, -1, arraynitidez)
+
+        # Binarización adaptativa
+        binarizada = cv2.adaptiveThreshold(
+            imagen_nitida, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY, 31, 2
+        )
+
+        # OCR con Tesseract
+        texto_extraido = pytesseract.image_to_string(binarizada, lang="eng").strip()
+
+        # Procesar con spaCy
+        doc = nlp_es(texto_extraido)
+        entidades = [{"texto": ent.text, "tipo": ent.label_} for ent in doc.ents]
+
+        return JSONResponse(content={
+            "tipo_archivo": "Imagen",
+            "nombre_archivo": file.filename,
+            "texto_extraido": texto_extraido or "No se detectó texto",
+            "longitud_texto": len(texto_extraido),
+            "entidades": entidades
+        })
